@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Mesin Absensi Kiosk</title>
+  <script defer src="https://unpkg.com/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+
+  <style>
+    :root {
+        --bg-color: #f4f7f6;
+        --card-bg: #ffffff;
+        --text-main: #2c3e50;
+        --text-muted: #7f8c8d;
+        --accent: #2980b9;
+        --success: #27ae60;
+        --danger: #e74c3c;
+    }
+
+    body { margin: 0; padding: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; background: var(--bg-color); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    
+    .kiosk-container { background: var(--card-bg); width: 100%; max-width: 420px; padding: 30px 20px; border-radius: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.08); display: flex; flex-direction: column; align-items: center; box-sizing: border-box;}
+    
+    /* HEADER SECTION */
+    .header-section { text-align: center; margin-bottom: 20px; width: 100%; }
+    .title { font-size: 28px; font-weight: 900; color: var(--text-main); margin: 0; letter-spacing: 2px; }
+    .branch-name { font-size: 14px; font-weight: 700; color: var(--accent); margin: 5px 0 0 0; background: rgba(41, 128, 185, 0.1); display: inline-block; padding: 4px 12px; border-radius: 20px; }
+    
+    /* DATETIME SECTION */
+    .datetime-section { text-align: center; margin-bottom: 25px; width: 100%; }
+    .time-display { font-size: 36px; font-weight: 800; color: var(--text-main); font-variant-numeric: tabular-nums; line-height: 1; margin-bottom: 5px;}
+    .date-display { font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;}
+    
+    /* CAMERA SECTION */
+    .camera-wrapper { position: relative; width: 100%; max-width: 320px; aspect-ratio: 3/4; border-radius: 20px; overflow: hidden; background: #000; box-shadow: inset 0 0 20px rgba(0,0,0,0.5), 0 10px 20px rgba(0,0,0,0.1); border: 4px solid transparent; transition: border-color 0.4s; }
+    video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    
+    /* Overlays inside camera */
+    #camera-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; display: flex; align-items: center; justify-content: center; }
+    .grid-lines { width: 100%; height: 100%; position: absolute; background-image: linear-gradient(rgba(255, 255, 255, 0.15) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.15) 1px, transparent 1px); background-size: 33.33% 33.33%; }
+    .face-guide { width: 55%; aspect-ratio: 3/4; border: 2px dashed rgba(255, 255, 255, 0.6); border-radius: 50% 50% 40% 40%; position: relative; transition: border-color 0.3s; }
+    #flash { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: white; opacity: 0; pointer-events: none; z-index: 50; transition: opacity 0.15s;}
+    
+    /* NOTIFICATION SECTION (Below Camera) */
+    .notification-area { margin-top: 20px; width: 100%; max-width: 320px; min-height: 60px; display: flex; align-items: center; justify-content: center; }
+    #toast { background: #f8f9fa; color: var(--text-muted); padding: 12px 20px; border-radius: 12px; font-size: 14px; font-weight: 700; text-align: center; width: 100%; box-sizing: border-box; transition: 0.3s; border: 2px solid #ecf0f1; white-space: pre-wrap; line-height: 1.4;}
+    
+    /* Overlay Kaca saat Loading Awal */
+    #loading-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: var(--bg-color); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 999; transition: 0.5s; }
+    #loading-text { font-size: 15px; font-weight: 800; margin-top: 15px; color: var(--text-main);}
+  </style>
+</head>
+<body>
+
+  <div id="loading-overlay">
+    <div style="font-size: 40px;">🔒</div>
+    <div id="loading-text">Menghubungkan ke Server Cabang...</div>
+  </div>
+
+  <div class="kiosk-container">
+      <div class="header-section">
+          <h1 class="title">ABSENSI</h1>
+          <div class="branch-name" id="branch-display">Memuat Lokasi...</div>
+      </div>
+
+      <div class="datetime-section">
+          <div class="time-display" id="time-display">00:00:00</div>
+          <div class="date-display" id="date-display">MEMUAT TANGGAL...</div>
+      </div>
+
+      <div class="camera-wrapper" id="camera-box">
+          <video id="video" autoplay muted playsinline></video>
+          <div id="camera-overlay">
+              <div class="grid-lines"></div>
+              <div class="face-guide" id="face-guide-box"></div>
+          </div>
+          <div id="flash"></div>
+      </div>
+
+      <div class="notification-area">
+          <div id="toast">Sistem Siap. Silakan berdiri di depan kamera.</div>
+      </div>
+  </div>
+
+  <script>
+    // ⚠️ MASUKKAN URL GOOGLE APPS SCRIPT ABSENSI DI SINI
+    const API_URL = "https://script.google.com/macros/s/AKfycbzyh_46084kGiD5QelfVJ-YaoCzZoQhXW0flH4wBYBerhzzLElmRHC6uBBK1YhrFfNSWA/exec";
+    
+    const urlParams = new URLSearchParams(window.location.search);
+    const myCabang = urlParams.get('cabang');
+
+    const MODEL_URL = 'https://vladmandic.github.io/face-api/model/';
+    let faceMatcher = null;
+    let isProcessing = false;
+    let defaultToastMsg = "Sistem Siap. Silakan berdiri di depan kamera.";
+
+    function updateClock() {
+        const now = new Date();
+        const timeOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false };
+        const dateOptions = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+        
+        document.getElementById('time-display').innerText = now.toLocaleTimeString('id-ID', timeOptions).replace(/\./g, ':');
+        document.getElementById('date-display').innerText = now.toLocaleDateString('id-ID', dateOptions);
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    window.onload = async () => {
+      if (!myCabang) {
+          document.getElementById('loading-text').innerText = "ERROR: Link Cabang Tidak Valid.\nPastikan ada ?cabang=NamaCabang di URL.";
+          document.getElementById('loading-text').style.color = "red";
+          return;
+      }
+
+      document.getElementById('branch-display').innerText = `Lokasi: ${myCabang}`;
+      document.getElementById('loading-text').innerText = `Menyiapkan Mesin: ${myCabang}...`;
+
+      try {
+        await faceapi.tf.setBackend('webgl');
+        await faceapi.tf.ready();
+        await Promise.all([
+            faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+            faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+            faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+            faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL)
+        ]);
+        
+        const response = await fetch(API_URL + "?action=getInitData");
+        const resJSON = await response.json();
+        
+        if(resJSON.success && resJSON.faces.length > 0) {
+            let labeledDescriptors = [];
+            
+            resJSON.faces.forEach(face => {
+                if(face.cabang === myCabang) {
+                    try {
+                        let descArray = JSON.parse(face.descriptor);
+                        let float32Desc = new Float32Array(descArray);
+                        let labeledFace = new faceapi.LabeledFaceDescriptors(face.id + "|||" + face.nama, [float32Desc]);
+                        labeledDescriptors.push(labeledFace);
+                    } catch(e) {}
+                }
+            });
+            
+            if(labeledDescriptors.length === 0) {
+                document.getElementById('loading-text').innerText = `Tidak ada karyawan terdaftar di ${myCabang}.`;
+                return;
+            }
+            
+            faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.45);
+            
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+              .then(stream => { 
+                  document.getElementById('video').srcObject = stream; 
+                  document.getElementById('loading-overlay').style.opacity = "0";
+                  setTimeout(() => document.getElementById('loading-overlay').style.display = "none", 500);
+              })
+              .catch(err => { document.getElementById('loading-text').innerText = "Akses Kamera Ditolak!"; });
+
+        } else {
+            document.getElementById('loading-text').innerText = "❌ Database Karyawan Kosong.";
+        }
+      } catch (err) { document.getElementById('loading-text').innerText = "❌ ERROR: " + err.message; }
+    };
+
+    function getEAR(eye) {
+        const v1 = Math.hypot(eye[1].x - eye[5].x, eye[1].y - eye[5].y);
+        const v2 = Math.hypot(eye[2].x - eye[4].x, eye[2].y - eye[4].y);
+        const h = Math.hypot(eye[0].x - eye[3].x, eye[0].y - eye[3].y);
+        return (v1 + v2) / (2.0 * h);
+    }
+
+    function showToast(msg, type = "info") {
+        let toast = document.getElementById('toast');
+        let cameraBox = document.getElementById('camera-box');
+        toast.innerText = msg;
+        
+        if (type === "error") {
+            toast.style.borderColor = "var(--danger)";
+            toast.style.color = "var(--danger)";
+            toast.style.background = "#fdedec";
+            cameraBox.style.borderColor = "var(--danger)";
+        } else if (type === "success") {
+            toast.style.borderColor = "var(--success)";
+            toast.style.color = "var(--success)";
+            toast.style.background = "#eafaf1";
+            cameraBox.style.borderColor = "var(--success)";
+        } else {
+            toast.style.borderColor = "var(--accent)";
+            toast.style.color = "var(--accent)";
+            toast.style.background = "#ebf5fb";
+            cameraBox.style.borderColor = "transparent";
+        }
+    }
+
+    function resetUI() {
+        let toast = document.getElementById('toast');
+        toast.innerText = defaultToastMsg;
+        toast.style.borderColor = "#ecf0f1";
+        toast.style.color = "var(--text-muted)";
+        toast.style.background = "#f8f9fa";
+        document.getElementById('camera-box').style.borderColor = "transparent";
+        document.getElementById('face-guide-box').style.borderColor = "rgba(255, 255, 255, 0.6)";
+    }
+
+    document.getElementById('video').addEventListener('play', () => {
+      const video = document.getElementById('video');
+      const options = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.85 }); 
+      let livenessStep = 0;
+      let eyeClosedFrames = 0;
+      let identifiedUser = null;
+      let faceGuideBox = document.getElementById('face-guide-box');
+
+      // PERCEPAT SCAN INTERVAL AGAR KEDIPAN CEPAT TERTANGKAP
+      setInterval(async () => {
+        if(isProcessing || !faceMatcher) return;
+
+        const detection = await faceapi.detectSingleFace(video, options)
+                                       .withFaceLandmarks()
+                                       .withFaceExpressions()
+                                       .withFaceDescriptor();
+
+        if (detection) {
+            const bestMatch = faceMatcher.findBestMatch(detection.descriptor);
+            
+            const box = detection.detection.box;
+            const videoWidth = video.videoWidth;
+            const videoHeight = video.videoHeight;
+            const faceCenterX = box.x + box.width / 2;
+            const faceCenterY = box.y + box.height / 2;
+            
+            const isCentered = Math.abs(faceCenterX - videoWidth / 2) < videoWidth * 0.2 &&
+                               Math.abs(faceCenterY - videoHeight / 2) < videoHeight * 0.2;
+
+            if (!isCentered) {
+                showToast("Posisikan Wajah Anda\ndi Tengah Area Putus-putus", "error");
+                faceGuideBox.style.borderColor = "var(--danger)";
+                livenessStep = 0; eyeClosedFrames = 0; identifiedUser = null;
+                return; 
+            } else {
+                faceGuideBox.style.borderColor = "var(--success)";
+            }
+            
+            if (bestMatch.label !== 'unknown') {
+                identifiedUser = bestMatch.label;
+                
+                const ear = (getEAR(detection.landmarks.getLeftEye()) + getEAR(detection.landmarks.getRightEye())) / 2;
+                const isSmiling = detection.expressions.happy > 0.85; 
+                const isLookingStraight = Math.abs(detection.landmarks.positions[27].x - (box.x + box.width/2)) < box.width * 0.15; 
+
+                if(!isLookingStraight) {
+                     showToast("Mohon Tatap Lurus\nKe Arah Kamera", "error");
+                     return;
+                }
+
+                if (livenessStep === 0) {
+                    showToast("👁️ Buktikan Anda Manusia:\nBERKEDIPLAH 1X", "info");
+                    
+                    // PERBAIKAN SENSOR KEDIP: Ambang batas dilonggarkan dan hanya butuh 1 frame
+                    if (ear < 0.28) { 
+                        eyeClosedFrames++; 
+                    } else if (eyeClosedFrames >= 1) { 
+                        livenessStep = 1; 
+                        eyeClosedFrames = 0; 
+                    } 
+                } 
+                else if (livenessStep === 1) {
+                    showToast("😁 Bagus! Sekarang\nTERSENYUMLAH LEBAR", "info");
+                    if (isSmiling) {
+                        livenessStep = 2;
+                        prosesAbsensi(identifiedUser); 
+                    }
+                }
+            } else {
+                showToast("⛔ Wajah Tidak Dikenali", "error");
+                livenessStep = 0; eyeClosedFrames = 0;
+            }
+        } else {
+            resetUI();
+            livenessStep = 0; eyeClosedFrames = 0; identifiedUser = null;
+        }
+      }, 100); // INTERVAL DIPERCEPAT DARI 150ms KE 100ms
+    });
+
+    function takeSnapshot() {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', 0.8); 
+    }
+
+    function prosesAbsensi(userLabel) {
+      isProcessing = true; 
+      
+      let flash = document.getElementById('flash');
+      flash.style.opacity = "1";
+      setTimeout(() => { flash.style.opacity = "0"; }, 150);
+
+      let imageBase64 = takeSnapshot(); 
+
+      let parts = userLabel.split("|||");
+      let idKaryawan = parts[0];
+      let namaKaryawan = parts[1];
+
+      showToast(`Mengirim Data...\nMohon Tunggu.`, "info");
+      document.getElementById('face-guide-box').style.borderColor = "var(--success)";
+
+      let dataForm = {
+        action: "absen",
+        id: idKaryawan,
+        nama: namaKaryawan,
+        cabang: myCabang, 
+        image: imageBase64 
+      };
+
+      fetch(API_URL, {
+        method: 'POST',
+        body: JSON.stringify(dataForm)
+      })
+      .then(res => res.json())
+      .then(res => {
+          if(res.success) { showToast(res.message, "success"); } 
+          else { showToast(res.message, "error"); }
+      })
+      .catch(err => { showToast("❌ Gagal terhubung ke Server!", "error"); })
+      .finally(() => {
+          setTimeout(() => {
+              isProcessing = false;
+              resetUI();
+          }, 5000); 
+      });
+    }
+  </script>
+</body>
+</html>
